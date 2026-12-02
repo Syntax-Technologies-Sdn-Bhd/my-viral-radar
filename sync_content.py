@@ -117,8 +117,11 @@ def _request(url, method="GET", data=None, headers=None, timeout=60):
             except (json.JSONDecodeError, ValueError):
                 return raw
     except urllib.error.HTTPError as exc:
-        print(f"  HTTP {exc.code} for {method} {url[:100]}")
-        print(f"  Response: {exc.read().decode('utf-8', errors='replace')[:400]}")
+        # 仓库是公开的,log 里绝不能出现 token(先遮掉,再截断)
+        hide = lambda s: re.sub(r"(token=)[^&\s\"']+|apify_api_\w+",
+                                lambda m: (m.group(1) or "") + "***", s)
+        print(f"  HTTP {exc.code} for {method} {hide(url)[:100]}")
+        print(f"  Response: {hide(exc.read().decode('utf-8', errors='replace'))[:400]}")
         raise
 
 
