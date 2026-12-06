@@ -122,6 +122,12 @@ def _handle(name):
 TRACKER_PLAT = {"IG": "instagram", "FB": "facebook", "XHS": "xiaohongshu"}
 
 
+def web_image(url):
+    """小红书 covers sometimes come as format/heif, which Chrome can't show (blank card).
+    The CDN serves the same signed URL as webp when asked."""
+    return url.replace("format/heif", "format/webp")
+
+
 def account_link(plat, key):
     """(label, profile URL) for the account a post came from."""
     if plat == "facebook":
@@ -170,7 +176,7 @@ def normalize(r):
         "plat": plat,
         "who": who,
         "whoUrl": who_url,
-        "thumb": r.get("thumbnail_url") or "",
+        "thumb": web_image(r.get("thumbnail_url") or ""),
         "tracker": TRACKER_LABEL.get(r.get("tracker"), r.get("tracker") or "AI Competitors"),
         "competitor": r.get("competitor") or "",
         "caption": caption,
@@ -487,12 +493,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <select id="fPlat"><option value="">全部 Social Media</option></select>
     <select id="fComp"><option value="">全部公司</option></select>
     <select id="fSort">
+      <option value="date" selected>按 最新日期</option>
       <option value="x">按 爆款倍数 (vs 自家平均)</option>
       <option value="score">按 Viral Score</option>
       <option value="er">按 Engagement Rate</option>
       <option value="comments">按 Comments</option>
       <option value="likes">按 Likes</option>
-      <option value="date">按 最新日期</option>
     </select>
     <button class="btn" id="fVideo"><svg class="ic"><use href="#i-video"/></svg>只看视频</button>
     <button class="btn" id="fDir"><svg class="ic"><use href="#i-users"/></svg>竞对名录</button>
@@ -652,9 +658,12 @@ const io = new IntersectionObserver(entries => {
         if (d.plat === 'xiaohongshu') {
           // 小红书 has no embed player: show the cover and open the note on click
           const a = document.createElement('a');
-          a.className = 'xthumb'; a.href = d.url; a.target = '_blank'; a.rel = 'noopener';
+          // A note link without xsec_token lands on 小红书's 404 page (error 300031),
+          // so fall back to the author's profile, which still opens.
+          const direct = /xsec_token=/.test(d.url || '');
+          a.className = 'xthumb'; a.href = direct ? d.url : (d.whoUrl || d.url); a.target = '_blank'; a.rel = 'noopener';
           a.innerHTML = (d.thumb ? '<img loading="lazy" referrerpolicy="no-referrer" alt="">' : '')
-            + '<span>' + (d.video ? '▶ ' : '') + '在小红书打开</span>';
+            + '<span>' + (d.video ? '▶ ' : '') + (direct ? '在小红书打开' : '去小红书主页看') + '</span>';
           if (d.thumb) a.querySelector('img').src = d.thumb;
           el.appendChild(a);
         } else {
