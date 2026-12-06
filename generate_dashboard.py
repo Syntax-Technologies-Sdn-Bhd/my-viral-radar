@@ -493,12 +493,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <select id="fPlat"><option value="">全部 Social Media</option></select>
     <select id="fComp"><option value="">全部公司</option></select>
     <select id="fSort">
+      <option value="date" selected>按 最新日期</option>
       <option value="x">按 爆款倍数 (vs 自家平均)</option>
       <option value="score">按 Viral Score</option>
       <option value="er">按 Engagement Rate</option>
       <option value="comments">按 Comments</option>
       <option value="likes">按 Likes</option>
-      <option value="date">按 最新日期</option>
     </select>
     <button class="btn" id="fVideo"><svg class="ic"><use href="#i-video"/></svg>只看视频</button>
     <button class="btn" id="fDir"><svg class="ic"><use href="#i-users"/></svg>竞对名录</button>
