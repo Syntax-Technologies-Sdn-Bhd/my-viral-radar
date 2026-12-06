@@ -1567,8 +1567,15 @@ def main():
                     cnt[tag] += 1
     trends = [[t, n] for t, n in cnt.most_common(15) if n >= 2][:10]
 
+    # 「更新于」= 最近一次成功的 Sync Content 是几点按下的(Sync Now 或手动 Run workflow)。
+    # LAST_SYNC 由 deploy.yml 从 GitHub Actions 读出来;读不到才退回用生成网页的时间。
     myt = timezone(timedelta(hours=8))
-    updated = datetime.now(myt).strftime("%Y-%m-%d %H:%M") + " (GMT+8)"
+    last_sync = (os.environ.get("LAST_SYNC") or "").strip()
+    try:
+        shown = datetime.fromisoformat(last_sync.replace("Z", "+00:00")).astimezone(myt)
+    except ValueError:
+        shown = datetime.now(myt)
+    updated = shown.strftime("%Y-%m-%d %H:%M") + " (GMT+8)"
     payload = json.dumps(unique, ensure_ascii=False).replace("</", "<\\/")
     html = (
         HTML_TEMPLATE
