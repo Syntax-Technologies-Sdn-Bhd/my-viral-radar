@@ -1,6 +1,9 @@
 name: Sync Content
 
 on:
+  schedule:
+    # 每周一早上 10:00 马来西亚时间(UTC 02:00)自动同步。GitHub 排程有时会晚几分钟开始。
+    - cron: "0 2 * * 1"
   workflow_dispatch:
 
 jobs:
