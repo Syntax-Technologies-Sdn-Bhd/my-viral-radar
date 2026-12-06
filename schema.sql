@@ -122,6 +122,25 @@ create policy "staff read posts"    on posts              for select to authenti
 create policy "staff update status" on posts              for update to authenticated using (true) with check (true);
 create policy "staff read snapshot" on dashboard_snapshot for select to authenticated using (true);
 
+-- 「忘记密码」用:先确认这个邮箱是不是员工账号,再寄重设邮件。
+-- 只回答 是/不是,不会给出任何其他资料(名字、密码、帖子都拿不到)。
+create or replace function public.staff_email_exists(p_email text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from auth.users u
+    where lower(u.email) = lower(trim(p_email))
+      and u.deleted_at is null
+      and (u.banned_until is null or u.banned_until < now())
+  );
+$$;
+revoke all on function public.staff_email_exists(text) from public, anon, authenticated;
+grant execute on function public.staff_email_exists(text) to anon, authenticated;
+
 -- ⚠️ 「登录的员工」= Supabase 里有账号的人。所以一定要到
 --    Authentication → Sign In / Providers 把 "Allow new users to sign up" 关掉,
 --    不然陌生人可以自己注册。步骤见 STAFF_LOGIN.md
