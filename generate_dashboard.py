@@ -2,13 +2,16 @@
 """
 Viral Posts Dashboard Generator
 --------------------------------
-Pulls the posts table from Supabase and bakes a static dashboard into
-docs/index.html for GitHub Pages.
+Pulls the posts table from Supabase, prepares the dashboard data, and
+saves it to the private `dashboard_snapshot` table. docs/index.html and
+docs/team.html (GitHub Pages) are empty shells with a staff sign-in screen:
+no post data is ever written into the public pages or the repository.
 
+- Staff sign in with their own email + password (Supabase Auth). Only then
+  does the page load the snapshot, using the staff member's token.
+- RLS lets signed-in staff read posts and change the status column only.
+  The public (anon) key alone can read nothing.
 - Videos play inline via Instagram's official /embed/ iframe (never expires).
-- Status writes go straight to Supabase from the browser using the anon key
-  (baked into the page). RLS + a column-level grant limit anon to updating
-  the status column only, so the key is safe to publish — no login needed.
 
 Env: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY.
 """
@@ -17,6 +20,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -197,6 +201,181 @@ def normalize(r):
         "score": float(r.get("viral_score") or 0),
         "status": r.get("status") or "未处理",
     }
+
+
+AUTH_GATE = """<!-- ===== Staff sign-in (Supabase Auth). No post data is in this page:
+     it is loaded from Supabase only after a staff member signs in. ===== -->
+<style>
+  #gate { position: fixed; inset: 0; z-index: 9999; background: #0a0d13; display: grid; place-items: center;
+    font-family: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; color: #e8ecf3; }
+  #gate.off { display: none; }
+  #gate .gbox { width: min(360px, 92vw); background: #11151d; border: 1px solid #1d2430; border-radius: 16px;
+    padding: 26px 24px; display: flex; flex-direction: column; gap: 11px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  #gate h2 { font-size: 18px; font-weight: 700; }
+  #gate p { font-size: 13px; color: #8a94a6; line-height: 1.5; }
+  #gate input { background: #0a0d13; color: #e8ecf3; border: 1px solid #1d2430; border-radius: 10px;
+    padding: 10px 12px; font-size: 14px; font-family: inherit; }
+  #gate input:focus { border-color: #5ea1ff; outline: none; }
+  #gate button { background: linear-gradient(135deg, #ff8a3d, #ff4d6d); color: #fff; border: 0; border-radius: 10px;
+    padding: 10px 12px; font-size: 14px; font-weight: 600; cursor: pointer; font-family: inherit; }
+  #gate button:disabled { opacity: .6; cursor: wait; }
+  #gate .gmsg { font-size: 12.5px; min-height: 16px; color: #ff5c5c; }
+  #gate .gmsg.ok { color: #3fd68f; }
+  #gate a { color: #5ea1ff; font-size: 12.5px; cursor: pointer; text-decoration: none; }
+  #gate .gwait { font-size: 14px; color: #8a94a6; }
+  #gateOut, #gatePw { position: fixed; left: 12px; bottom: 12px; z-index: 60; background: #11151d; color: #8a94a6;
+    border: 1px solid #1d2430; border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+    font-family: 'Inter', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; display: none; }
+  #gatePw { bottom: 46px; }
+  #gateOut:hover, #gatePw:hover { color: #e8ecf3; border-color: #2c3546; }
+</style>
+<div id="gate"><div class="gwait">载入中…</div></div>
+<button id="gateOut" type="button" title="退出登录"></button>
+<button id="gatePw" type="button">改密码</button>
+<script>
+(function () {
+  const SUPA = '__SUPA_URL__', ANON = '__SUPA_ANON__', KEY = 'radar_session';
+  const gate = document.getElementById('gate');
+  let sess = null, timer = null;
+
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } };
+  const save = s => { sess = s; try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY); } catch (e) {} };
+  const now = () => Math.floor(Date.now() / 1000);
+
+  // Headers for every Supabase call the page makes: the public key plus the
+  // signed-in staff member's token. The database only answers signed-in staff.
+  window.authH = () => ({ 'apikey': ANON, 'Authorization': 'Bearer ' + (sess ? sess.access_token : ANON) });
+
+  function keep(j) {
+    const s = { access_token: j.access_token, refresh_token: j.refresh_token,
+      expires_at: j.expires_at || (now() + (j.expires_in || 3600)),
+      email: (j.user && j.user.email) || (sess && sess.email) || '' };
+    save(s);
+    clearTimeout(timer);
+    timer = setTimeout(refresh, Math.max(30, s.expires_at - now() - 300) * 1000);
+    return s;
+  }
+
+  async function auth(path, body, token) {
+    const r = await fetch(SUPA + '/auth/v1/' + path, {
+      method: path === 'user' ? 'PUT' : 'POST',
+      headers: Object.assign({ 'apikey': ANON, 'Content-Type': 'application/json' },
+                             token ? { 'Authorization': 'Bearer ' + token } : {}),
+      body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.error_description || j.msg || j.message || ('HTTP ' + r.status)); e.status = r.status; e.code = j.error_code || j.code; throw e; }
+    return j;
+  }
+
+  async function refresh() {
+    if (!sess || !sess.refresh_token) return false;
+    try { keep(await auth('token?grant_type=refresh_token', { refresh_token: sess.refresh_token })); return true; }
+    catch (e) { if (e.status === 400 || e.status === 401 || e.status === 403) { save(null); location.reload(); } return false; }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && sess && sess.expires_at - now() < 300) refresh();
+  });
+
+  function form(title, sub, fields, btn, onSubmit, links) {
+    gate.classList.remove('off');
+    gate.innerHTML = '<form class="gbox" autocomplete="on"><h2>' + esc(title) + '</h2>'
+      + (sub ? '<p>' + sub + '</p>' : '')
+      + fields.map(f => '<input name="' + f[0] + '" type="' + f[1] + '" placeholder="' + esc(f[2]) + '" autocomplete="' + f[3] + '" required>').join('')
+      + '<button type="submit">' + esc(btn) + '</button><div class="gmsg"></div>' + (links || '') + '</form>';
+    const fm = gate.querySelector('form'), msg = gate.querySelector('.gmsg'), b = gate.querySelector('button');
+    fm.onsubmit = async ev => {
+      ev.preventDefault(); b.disabled = true; msg.className = 'gmsg'; msg.textContent = '';
+      try { await onSubmit(Object.fromEntries(new FormData(fm)), msg); }
+      catch (e) { msg.textContent = e.message; }
+      b.disabled = false;
+    };
+    const first = fm.querySelector('input'); if (first) first.focus();
+    return fm;
+  }
+
+  function showLogin(note) {
+    const fm = form('员工登录', note || '这个页面只给公司员工看。请用老板给你开的邮箱和密码登录。',
+      [['email', 'email', '邮箱', 'username'], ['password', 'password', '密码', 'current-password']],
+      '登录', async v => {
+        try { keep(await auth('token?grant_type=password', { email: v.email.trim(), password: v.password })); }
+        catch (e) { if (e.status === 400) throw new Error('邮箱或密码不对'); throw e; }
+        start();
+      }, '<a id="gForgot">忘记密码?</a>');
+    fm.querySelector('#gForgot').onclick = () => showForgot(fm.email.value);
+  }
+
+  function showForgot(email) {
+    const fm = form('重设密码', '输入你的邮箱,我们会寄一个重设密码的链接给你。',
+      [['email', 'email', '邮箱', 'username']], '寄重设链接', async (v, msg) => {
+        await auth('recover?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { email: v.email.trim() });
+        msg.className = 'gmsg ok'; msg.textContent = '如果这个邮箱有开账号,几分钟内会收到邮件。收不到的话,请找老板帮你重设。';
+      }, '<a id="gBack">返回登录</a>');
+    if (email) fm.email.value = email;
+    fm.querySelector('#gBack').onclick = () => showLogin();
+  }
+
+  function showSetPassword(token, invited, inApp) {
+    const fm = form(invited ? '欢迎!设置你的密码' : '设置新密码', '至少 8 个字符。以后就用邮箱 + 这个密码登录。',
+      [['password', 'password', '新密码', 'new-password'], ['again', 'password', '再输入一次', 'new-password']],
+      '保存并进入', async v => {
+        if (v.password.length < 8) throw new Error('密码至少 8 个字符');
+        if (v.password !== v.again) throw new Error('两次输入的密码不一样');
+        await auth('user', { password: v.password }, token);
+        if (inApp) { gate.classList.add('off'); return; }
+        start();
+      }, inApp ? '<a id="gBack">取消</a>' : '');
+    if (inApp) fm.querySelector('#gBack').onclick = () => gate.classList.add('off');
+  }
+
+  async function start() {
+    gate.innerHTML = '<div class="gwait">载入中…</div>'; gate.classList.remove('off');
+    if (sess.expires_at - now() < 60 && !(await refresh())) return showLogin();
+    let r;
+    try { r = await fetch(SUPA + '/rest/v1/dashboard_snapshot?id=eq.1&select=payload', { headers: authH() }); }
+    catch (e) { return showLogin('连不上服务器,请检查网络后再试。'); }
+    if (r.status === 401 || r.status === 403) { save(null); return showLogin('登录已过期或这个账号没有权限,请重新登录。'); }
+    const rows = r.ok ? await r.json() : [];
+    if (!rows.length) { gate.innerHTML = '<div class="gbox"><h2>还没有数据</h2><p>数据还在准备中,请稍后再打开。</p></div>'; return; }
+    window.SNAP = rows[0].payload;
+    const out = document.getElementById('gateOut');
+    out.textContent = '退出 ' + (sess.email || ''); out.style.display = 'block';
+    const pw = document.getElementById('gatePw'); pw.style.display = 'block';
+    pw.onclick = () => showSetPassword(sess.access_token, false, true);
+    out.onclick = async () => {
+      try { await fetch(SUPA + '/auth/v1/logout', { method: 'POST', headers: authH() }); } catch (e) {}
+      save(null); location.reload();
+    };
+    gate.classList.add('off');
+    const app = document.getElementById('app'), s = document.createElement('script');
+    s.textContent = app.textContent; document.body.appendChild(s);
+  }
+
+  // Links from Supabase emails (invite / password reset) come back with the
+  // sign-in details after '#'. Read them once, then clean the address bar.
+  window.addEventListener('hashchange', () => {
+    if (/access_token=|error=/.test(location.hash)) location.reload();
+  });
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('access_token') || h.get('error')) history.replaceState(null, '', location.pathname + location.search);
+  if (h.get('error')) {
+    showLogin(h.get('error_code') === 'otp_expired'
+      ? '这个邮件链接已经过期或用过了。请按「忘记密码?」重新寄一封,或请老板重新邀请你。'
+      : '链接无效:' + esc(h.get('error_description') || h.get('error')));
+  } else if (h.get('access_token')) {
+    keep({ access_token: h.get('access_token'), refresh_token: h.get('refresh_token'),
+           expires_at: +h.get('expires_at') || 0, expires_in: +h.get('expires_in') || 3600 });
+    const t = h.get('type');
+    if (t === 'invite' || t === 'recovery') showSetPassword(sess.access_token, t === 'invite');
+    else start();
+  } else if ((sess = load()) && sess.refresh_token) {
+    keep(sess); start();
+  } else {
+    showLogin();
+  }
+})();
+</script>
+"""
 
 
 HTML_TEMPLATE = """<!DOCTYPE html>
@@ -523,13 +702,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 </main>
 <footer>数据来源 Supabase · __SYNC_DAY__自动更新 · 状态更改即时同步全团队 · Instagram / Facebook 帖子由官方 embed 播放,小红书点封面打开</footer>
 <div id="toast"></div>
-<script id="data" type="application/json">__DATA__</script>
-<script>
-const DATA = JSON.parse(document.getElementById('data').textContent);
+__AUTH_GATE__
+<script type="text/x-app" id="app">
+const DATA = SNAP.data;
 const SUPA = '__SUPA_URL__';
 const ANON = '__SUPA_ANON__';
 const STATUSES = __STATUSES__;
-document.getElementById('updated').textContent = '更新于 __UPDATED__';
+document.getElementById('updated').textContent = '更新于 ' + SNAP.updated;
 const PAGE = 48;
 let shown = PAGE;
 let videoOnly = false;
@@ -537,11 +716,11 @@ let curTab = '全部';
 
 const $ = id => document.getElementById(id);
 const fmt = n => n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e3 ? (n/1e3).toFixed(1)+'K' : String(n);
-const getKey = () => ANON;  // anon key is baked in — safe, can only change status
+const getKey = () => ANON;  // public key; reads/writes also need the staff sign-in token (authH)
 const I = n => '<svg class="ic"><use href="#i-' + n + '"/></svg>';
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const byRec = {}; DATA.forEach(d => byRec[d.id] = d);
-const TRENDS = __TRENDS__;
+const TRENDS = SNAP.trends || [];
 DATA.forEach(d => {
   d.days = d.date ? Math.max(0, Math.floor((Date.now() - new Date(d.date + 'T00:00:00')) / 864e5)) : null;
   d.horse = d.followers > 0 && d.followers < 50000 && ((d.x || 0) >= 2 || d.score >= 10);
@@ -561,7 +740,7 @@ function toast(msg, ok) {
 }
 
 // companies (competitors.json): map each post's IG handle to its company
-const COMPANIES = __COMPANIES__;
+const COMPANIES = SNAP.companies || [];
 const IG2CO = {};
 COMPANIES.forEach(c => { if (c.instagram) IG2CO[c.instagram.toLowerCase()] = c.name; });
 // every scraped post comes from Instagram today; d.plat keeps the filter honest
@@ -685,7 +864,7 @@ async function setStatus(d, val) {
   try {
     const r = await fetch(SUPA + '/rest/v1/posts?post_id=eq.' + encodeURIComponent(d.id), {
       method: 'PATCH',
-      headers: { 'apikey': ANON, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+      headers: Object.assign(authH(), { 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }),
       body: JSON.stringify({ status: val })
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -871,7 +1050,7 @@ async function refreshStatuses() {
   localStorage.setItem('st_ts', String(Date.now()));
   const fresh = {};
   try {
-    const r = await fetch(SUPA + '/rest/v1/posts?select=post_id,status', { headers: { 'apikey': ANON } });
+    const r = await fetch(SUPA + '/rest/v1/posts?select=post_id,status', { headers: authH() });
     if (!r.ok) return;
     (await r.json()).forEach(row => {
       const d = byRec[row.post_id];
@@ -1306,18 +1485,18 @@ TEAM_TEMPLATE = """<!DOCTYPE html>
   <button id="oSave">进入工作台</button>
 </div></div>
 <div id="toast"></div>
-<script id="data" type="application/json">__DATA__</script>
-<script>
-const DATA = JSON.parse(document.getElementById('data').textContent);
+__AUTH_GATE__
+<script type="text/x-app" id="app">
+const DATA = SNAP.data;
 const SUPA = '__SUPA_URL__';
 const ANON = '__SUPA_ANON__';
-document.getElementById('updated').textContent = '数据更新于 __UPDATED__';
+document.getElementById('updated').textContent = '数据更新于 ' + SNAP.updated;
 
 const $ = id => document.getElementById(id);
 const I = n => '<svg class="ic"><use href="#i-' + n + '"/></svg>';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e3 ? (n/1e3).toFixed(1)+'K' : String(n);
-const getKey = () => ANON;  // anon key is baked in — safe, can only change status
+const getKey = () => ANON;  // public key; reads/writes also need the staff sign-in token (authH)
 const firstLine = c => ((c || '').split('\\n').map(l => l.trim()).filter(Boolean)[0] || '(无文案)');
 const byRec = {}; DATA.forEach(d => byRec[d.id] = d);
 
@@ -1395,7 +1574,7 @@ async function setStatus(d, val) {
   try {
     const r = await fetch(SUPA + '/rest/v1/posts?post_id=eq.' + encodeURIComponent(d.id), {
       method: 'PATCH',
-      headers: { 'apikey': ANON, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+      headers: Object.assign(authH(), { 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }),
       body: JSON.stringify({ status: val })
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -1478,7 +1657,7 @@ async function refreshStatuses() {
   localStorage.setItem('st_ts', String(Date.now()));
   const fresh = {};
   try {
-    const r = await fetch(SUPA + '/rest/v1/posts?select=post_id,status', { headers: { 'apikey': ANON } });
+    const r = await fetch(SUPA + '/rest/v1/posts?select=post_id,status', { headers: authH() });
     if (!r.ok) return;
     (await r.json()).forEach(row => {
       const d = byRec[row.post_id];
@@ -1500,8 +1679,29 @@ refreshStatuses();
 """
 
 
+def save_snapshot(key, payload):
+    """Upsert the one-row dashboard_snapshot table (service key only)."""
+    body = json.dumps({"id": 1, "payload": payload,
+                       "updated_at": datetime.now(timezone.utc).isoformat()},
+                      ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        f"{SUPABASE_URL}/rest/v1/dashboard_snapshot?on_conflict=id", data=body, method="POST",
+        headers={"apikey": key, "Authorization": f"Bearer {key}",
+                 "Content-Type": "application/json",
+                 "Prefer": "resolution=merge-duplicates,return=minimal"})
+    try:
+        with urllib.request.urlopen(req, timeout=120):
+            pass
+    except urllib.error.HTTPError as exc:
+        print(f"ERROR: cannot save dashboard_snapshot (HTTP {exc.code}): "
+              f"{exc.read()[:300].decode('utf-8', 'replace')}")
+        print("  Run staff_login.sql once in Supabase -> SQL Editor, and check "
+              "SUPABASE_SERVICE_ROLE_KEY. The live page was left unchanged.")
+        sys.exit(1)
+
+
 def main():
-    svc = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or SUPABASE_ANON_KEY or "").strip()
+    svc = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
     if not svc:
         print("ERROR: SUPABASE_SERVICE_ROLE_KEY is not set.")
         sys.exit(1)
@@ -1578,37 +1778,38 @@ def main():
 
     myt = timezone(timedelta(hours=8))
     updated = datetime.now(myt).strftime("%Y-%m-%d %H:%M") + " (GMT+8)"
-    payload = json.dumps(unique, ensure_ascii=False).replace("</", "<\\/")
+    # The data goes to Supabase, never into the public page.
+    save_snapshot(svc, {"data": unique, "trends": trends,
+                        "companies": load_companies(), "updated": updated})
+    print(f"Saved {len(unique)} posts to dashboard_snapshot.")
+
+    gate = (AUTH_GATE
+            .replace("__SUPA_URL__", SUPABASE_URL)
+            .replace("__SUPA_ANON__", SUPABASE_ANON_KEY))
     html = (
         HTML_TEMPLATE
+        .replace("__AUTH_GATE__", gate)
         .replace("__BRAND__", BRAND)
         .replace("__SYNC_DAY__", SYNC_DAY)
-        .replace("__DATA__", payload)
-        .replace("__UPDATED__", updated)
         .replace("__SUPA_URL__", SUPABASE_URL)
         .replace("__SUPA_ANON__", SUPABASE_ANON_KEY)
         .replace("__STATUSES__", json.dumps(STATUSES, ensure_ascii=False))
-        .replace("__TRENDS__", json.dumps(trends, ensure_ascii=False))
-        .replace("__COMPANIES__", json.dumps(load_companies(), ensure_ascii=False).replace("</", "<\\/"))
     )
-
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"\nWrote {OUT_PATH} with {len(unique)} posts.")
+    print(f"Wrote {OUT_PATH} (sign-in shell, no data inside)")
 
-    # team portal — slim payload (no captions beyond first 200 chars needed for hooks)
     team_html = (
         TEAM_TEMPLATE
-        .replace("__DATA__", payload)
-        .replace("__UPDATED__", updated)
+        .replace("__AUTH_GATE__", gate)
         .replace("__SUPA_URL__", SUPABASE_URL)
         .replace("__SUPA_ANON__", SUPABASE_ANON_KEY)
     )
     team_path = os.path.join(os.path.dirname(OUT_PATH), "team.html")
     with open(team_path, "w", encoding="utf-8") as f:
         f.write(team_html)
-    print(f"Wrote {team_path}")
+    print(f"Wrote {team_path} (sign-in shell, no data inside)")
 
 
 if __name__ == "__main__":

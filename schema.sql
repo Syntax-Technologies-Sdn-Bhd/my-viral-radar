@@ -69,7 +69,7 @@ create unique index if not exists competitors_username_uniq
 -- 老版本升级:补上「我的稿」这一列(新装的已经有了,重跑没副作用)
 alter table posts add column if not exists my_script text;
 
--- status 白名单:公开 key 能改这一列,不锁死的话任何人可以往里塞任意长文本
+-- status 白名单:员工能改这一列,锁死只能是这 4 个值
 update posts set status = '未处理'
  where status is null or status not in ('未处理', '拍摄中', '已处理', '跳过');
 
@@ -83,23 +83,48 @@ create index if not exists posts_competitor_idx on posts (competitor);
 create index if not exists posts_synced_idx     on posts (last_synced);
 
 -- ============================================================
--- 安全锁(关键!):浏览器的公开 key 只能【读帖子】+【改 status 一列】。
--- 必须先 REVOKE ALL —— Supabase 默认给公开 key 全部权限,不撤掉的话
--- 任何拿到网址的人都能删光你的数据。
+-- 安全锁(关键!):没登录的人(公开 key)什么都读不到;
+-- 只有老板在 Supabase 开了账号的员工,登录后能读帖子 + 改 status 一列。
+-- (内容和 staff_login.sql 一样;老用户只要跑 staff_login.sql 就好)
 -- ============================================================
-alter table posts       enable row level security;
-alter table competitors enable row level security;
+-- 网页要显示的数据(每次 Deploy Dashboard 自动更新这一行)
+create table if not exists dashboard_snapshot (
+  id         int primary key default 1 check (id = 1),
+  payload    jsonb not null,
+  updated_at timestamptz default now()
+);
 
-revoke all on posts       from anon;
-revoke all on competitors from anon;
+alter table posts              enable row level security;
+alter table competitors        enable row level security;
+alter table dashboard_snapshot enable row level security;
 
-grant select on posts to anon;
-grant update (status) on posts to anon;
+-- 公开 key(anon)= 没登录的人:全部收回
+revoke all on posts              from anon;
+revoke all on competitors        from anon;
+revoke all on dashboard_snapshot from anon;
 
+-- 登录的员工(authenticated):只给需要的
+revoke all on posts              from authenticated;
+revoke all on competitors        from authenticated;
+revoke all on dashboard_snapshot from authenticated;
+grant select           on posts              to authenticated;
+grant update (status)  on posts              to authenticated;
+grant select           on dashboard_snapshot to authenticated;
+
+-- 拆掉旧的「公开可读」规则
 drop policy if exists "anon read posts"    on posts;
 drop policy if exists "anon update status" on posts;
-create policy "anon read posts"    on posts for select to anon using (true);
-create policy "anon update status" on posts for update to anon using (true) with check (true);
+
+drop policy if exists "staff read posts"    on posts;
+drop policy if exists "staff update status" on posts;
+drop policy if exists "staff read snapshot" on dashboard_snapshot;
+create policy "staff read posts"    on posts              for select to authenticated using (true);
+create policy "staff update status" on posts              for update to authenticated using (true) with check (true);
+create policy "staff read snapshot" on dashboard_snapshot for select to authenticated using (true);
+
+-- ⚠️ 「登录的员工」= Supabase 里有账号的人。所以一定要到
+--    Authentication → Sign In / Providers 把 "Allow new users to sign up" 关掉,
+--    不然陌生人可以自己注册。步骤见 STAFF_LOGIN.md
 
 -- ============================================================
 -- ↓↓↓ 全篇只有这 5 行要改:换成你要追踪的竞对 IG 账号 ↓↓↓
