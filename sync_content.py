@@ -359,6 +359,16 @@ def fb_records(posts, followers_map, url_keys, today):
     return by_comp, nofol, broken
 
 
+def xhs_note_url(nid, note):
+    """小红书 404s a bare /explore/<id> link (error 300031); it needs the note's
+    xsec_token. Use it when the scraper returns one."""
+    tok = note.get("xsec_token") or (note.get("user") or {}).get("xsec_token") or ""
+    url = f"https://www.xiaohongshu.com/explore/{nid}"
+    if tok:
+        url += "?xsec_token=" + urllib.parse.quote(tok, safe="") + "&xsec_source=pc_user"
+    return url
+
+
 def xhs_records(items, today):
     """zen-studio/rednote-user-profile-scraper rows -> {key: [rec]}.
     One row = {profile, notes[]}; large profiles may span several rows."""
@@ -401,8 +411,9 @@ def xhs_records(items, today):
                 "comments": comments,
                 "followers": fol,
                 "post_date": date,
-                "post_url": f"https://www.xiaohongshu.com/explore/{nid}",
-                "thumbnail_url": (imgs[0].get("url") if imgs and isinstance(imgs[0], dict) else None),
+                "post_url": xhs_note_url(nid, n),
+                "thumbnail_url": ((imgs[0].get("url") or "").replace("format/heif", "format/webp") or None
+                                  if imgs and isinstance(imgs[0], dict) else None),
                 "video_url": None,  # 小红书 video files need signed headers; analysis uses the caption
                 "hashtags": ", ".join(dict.fromkeys(tags)),
                 "is_video": is_video,
