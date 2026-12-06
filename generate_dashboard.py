@@ -250,7 +250,9 @@ AUTH_GATE = """<!-- ===== Staff sign-in (Supabase Auth). No post data is in this
   function keep(j) {
     const s = { access_token: j.access_token, refresh_token: j.refresh_token,
       expires_at: j.expires_at || (now() + (j.expires_in || 3600)),
-      email: (j.user && j.user.email) || (sess && sess.email) || '' };
+      email: (j.user && j.user.email) || (sess && sess.email) || '',
+      // Display name: set by the boss in Supabase (user metadata "display_name")
+      name: (j.user && j.user.user_metadata && j.user.user_metadata.display_name) || (sess && sess.name) || '' };
     save(s);
     clearTimeout(timer);
     timer = setTimeout(refresh, Math.max(30, s.expires_at - now() - 300) * 1000);
@@ -305,11 +307,34 @@ AUTH_GATE = """<!-- ===== Staff sign-in (Supabase Auth). No post data is in this
     fm.querySelector('#gForgot').onclick = () => showForgot(fm.email.value);
   }
 
+  // Is this email one of the staff accounts? (function staff_email_exists in staff_login.sql)
+  async function isStaff(email) {
+    let r;
+    try {
+      r = await fetch(SUPA + '/rest/v1/rpc/staff_email_exists', {
+        method: 'POST', headers: { 'apikey': ANON, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_email: email }) });
+    } catch (e) { throw new Error('连不上服务器,请检查网络后再试。'); }
+    if (!r.ok) throw new Error('暂时检查不到这个邮箱,请稍后再试,或找老板帮你重设。');
+    return (await r.json()) === true;
+  }
+
   function showForgot(email) {
-    const fm = form('重设密码', '输入你的邮箱,我们会寄一个重设密码的链接给你。',
-      [['email', 'email', '邮箱', 'username']], '寄重设链接', async (v, msg) => {
-        await auth('recover?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { email: v.email.trim() });
-        msg.className = 'gmsg ok'; msg.textContent = '如果这个邮箱有开账号,几分钟内会收到邮件。收不到的话,请找老板帮你重设。';
+    const fm = form('忘记密码', '输入你登录用的邮箱。系统会先确认这个邮箱有开账号,再寄一封重设密码的邮件给你。',
+      [['email', 'email', '邮箱', 'username']], '确认并寄邮件', async (v, msg) => {
+        const em = v.email.trim().toLowerCase();
+        if (!(await isStaff(em))) throw new Error('这个邮箱没有开员工账号。请检查有没有打错,或找老板开账号。');
+        try {
+          await auth('recover?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { email: em });
+        } catch (e) {
+          if (e.status === 429) throw new Error('邮件寄得太频繁了,请等 1 分钟后再试。');
+          if (e.code === 'email_address_not_authorized') throw new Error('寄件邮箱还没设置好,请找老板帮你重设密码。');
+          throw new Error('邮件寄不出去,请稍后再试,或找老板帮你重设密码。');
+        }
+        fm.querySelector('button').textContent = '再寄一次';
+        msg.className = 'gmsg ok';
+        msg.textContent = '邮箱正确 ✓ 重设密码的邮件已经寄到 ' + em
+          + '。请在 1 小时内打开邮件里的链接,设置新密码。收件箱找不到的话,看看垃圾邮件。';
       }, '<a id="gBack">返回登录</a>');
     if (email) fm.email.value = email;
     fm.querySelector('#gBack').onclick = () => showLogin();
@@ -339,7 +364,8 @@ AUTH_GATE = """<!-- ===== Staff sign-in (Supabase Auth). No post data is in this
     if (!rows.length) { gate.innerHTML = '<div class="gbox"><h2>还没有数据</h2><p>数据还在准备中,请稍后再打开。</p></div>'; return; }
     window.SNAP = rows[0].payload;
     const out = document.getElementById('gateOut');
-    out.textContent = '退出 ' + (sess.email || ''); out.style.display = 'block';
+    out.textContent = '退出 ' + (sess.name || sess.email || ''); out.title = '退出登录 ' + (sess.email || '');
+    out.style.display = 'block';
     const pw = document.getElementById('gatePw'); pw.style.display = 'block';
     pw.onclick = () => showSetPassword(sess.access_token, false, true);
     out.onclick = async () => {
