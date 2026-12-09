@@ -31,7 +31,7 @@ SUPABASE_URL = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", "")  # public key, baked into the page
 # Set on GitHub → Settings → Secrets and variables → Actions → Variables.
 # Falls back to sensible defaults so the page still builds before they're set.
-BRAND = os.environ.get("BRAND") or "爆款雷达"
+BRAND = os.environ.get("BRAND") or "Syntax Competitor Radar"
 SYNC_DAY = os.environ.get("SYNC_DAY") or "每周"
 TRACKER_LABEL = {"IG": BRAND + " 竞对", "FB": BRAND + " 竞对", "XHS": BRAND + " 竞对"}
 STATUSES = ["未处理", "拍摄中", "已处理", "跳过"]
@@ -689,7 +689,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <header>
   <div class="hrow">
     <div class="brand">
-      <div class="mark"><svg class="ic"><use href="#i-flame"/></svg></div>
+      <div class="mark" style="background:#fff;box-shadow:none;overflow:hidden;width:36px;height:36px"><img src="syntax-logo.jpg" alt="Syntax" style="width:100%;height:100%;object-fit:contain"></div>
       <h1>__BRAND__<small id="updated"></small></h1>
     </div>
     <div class="search"><svg class="ic"><use href="#i-search"/></svg>
@@ -1398,7 +1398,7 @@ TEAM_TEMPLATE = """<!DOCTYPE html>
 <header>
   <div class="hrow">
     <div class="brand">
-      <div class="mark"><svg class="ic"><use href="#i-flame"/></svg></div>
+      <div class="mark" style="background:#fff;box-shadow:none;overflow:hidden;width:36px;height:36px"><img src="syntax-logo.jpg" alt="Syntax" style="width:100%;height:100%;object-fit:contain"></div>
       <h1>工作台<small id="updated"></small></h1>
     </div>
     <div class="me" id="meBtn" title="点击修改身份">
