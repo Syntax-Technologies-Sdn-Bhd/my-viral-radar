@@ -100,6 +100,24 @@
   .chip2:hover { border-color: var(--border-hi); color: var(--text); }
   .chip2.on { border-color: rgba(240,163,63,.6); color: var(--orange); background: rgba(240,163,63,.08); }
 
+  /* collapsible filter panel */
+  .fpanel { display: contents; }
+  header.fc .fpanel, header.fc .fbody { display: none !important; }
+  .ftog { max-width: 100%; }
+  .ftog #fSum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .ftog .chev { transition: transform .18s; }
+  header.fc .ftog .chev { transform: rotate(180deg); }
+  header.fc .ftog { border-color: var(--accent); }
+  .acct { display: inline-flex; gap: 7px; align-items: center; }
+  @media (max-width: 720px) {
+    header { padding: 10px 12px; }
+    header:not(.fc) { position: relative; }  /* open panel scrolls away instead of covering the cards */
+    .ftog { flex: 1 1 100%; justify-content: space-between; }
+    .search { flex: 1 1 100%; }
+    input#fSearch { width: 100%; }
+    main { padding: 0 12px; margin-top: 14px; }
+  }
+
   main { max-width: 1440px; margin: 22px auto; padding: 0 20px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(305px, 1fr)); gap: 18px; }
 
@@ -279,13 +297,17 @@
   <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/></symbol>
   <symbol id="i-pct" viewBox="0 0 24 24"><path d="M19 5 5 19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
 </svg>
-<header>
+<header id="hdr">
   <div class="hrow">
     <div class="brand">
       <div class="mark" style="background:#fff;box-shadow:none;overflow:hidden;width:36px;height:36px"><img src="syntax-logo.jpg" alt="Syntax" style="width:100%;height:100%;object-fit:contain"></div>
       <h1>Syntax Competitor Radar<small id="updated"></small></h1>
     </div>
+    <button class="btn ftog" id="fToggle" type="button" aria-expanded="true" title="展开 / 收起筛选"><svg class="ic"><use href="#i-sliders"/></svg><span id="fSum">收起筛选</span><svg class="ic chev"><use href="#i-chev"/></svg></button>
+    <div class="fpanel">
     <div class="search"><svg class="ic"><use href="#i-search"/></svg>
       <input id="fSearch" placeholder="搜文案 / hashtag / 账号"></div>
     <select id="fTracker"><option value="">全部 Tracker</option></select>
@@ -304,11 +326,15 @@
     <button class="btn sync" id="fSync" title="马上抓最新资料,不用等每周排程"><svg class="ic"><use href="#i-zap"/></svg><span id="fSyncTxt">Sync Now</span></button>
 
     <a class="btn" href="team.html" target="_top" title="工作台"><svg class="ic"><use href="#i-users"/></svg>工作台</a>
+    <span class="acct" id="acctSlot"></span>
+    </div>
   </div>
   <div id="syncBox"></div>
+  <div class="fbody">
   <div class="tabs" id="tabs"></div>
   <div class="chips" id="presets"></div>
   <div class="chips" id="trends"></div>
+  </div>
 </header>
 <main>
   <section id="dir">
@@ -347,6 +373,7 @@
     font-family: 'Inter', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; display: none; }
   #gatePw { bottom: 46px; }
   #gateOut:hover, #gatePw:hover { color: #e8ecf3; border-color: #2c3546; }
+  #gateOut.docked, #gatePw.docked { position: static; padding: 7px 12px; }
 </style>
 <div id="gate"><div class="gwait">载入中…</div></div>
 <button id="gateOut" type="button" title="退出登录"></button>
@@ -484,8 +511,11 @@
     window.SNAP = rows[0].payload;
     const out = document.getElementById('gateOut');
     out.textContent = '退出 ' + (sess.name || sess.email || ''); out.title = '退出登录 ' + (sess.email || '');
-    out.style.display = 'block';
-    const pw = document.getElementById('gatePw'); pw.style.display = 'block';
+    const pw = document.getElementById('gatePw');
+    // Put the account buttons in the page header so they never cover the cards.
+    const slot = document.getElementById('acctSlot') || document.querySelector('header .hrow');
+    if (slot) { [pw, out].forEach(b => { b.classList.add('docked'); slot.appendChild(b); }); }
+    out.style.display = pw.style.display = slot ? 'inline-block' : 'block';
     pw.onclick = () => showSetPassword(sess.access_token, false, true);
     out.onclick = async () => {
       try { await fetch(SUPA + '/auth/v1/logout', { method: 'POST', headers: authH() }); } catch (e) {}
@@ -844,7 +874,38 @@ function render() {
     ? '还没有 ' + pl.label + ' 的帖子:先在 Supabase 加上各公司的 ' + pl.label + ' 账号,等每周同步。上面「竞对名录」列出各公司的 ' + pl.label + ' 主页。'
     : '没有符合条件的帖子';
   $('moreWrap').style.display = arr.length > shown ? '' : 'none';
+  renderSum(arr.length);
 }
+
+// ---- collapsible filter panel: a summary of active filters shows while it is closed ----
+const isPhone = () => window.matchMedia('(max-width: 720px)').matches;
+let lastCount = 0;
+function renderSum(n) {
+  if (n !== undefined) lastCount = n;
+  const closed = $('hdr').classList.contains('fc');
+  $('fToggle').setAttribute('aria-expanded', closed ? 'false' : 'true');
+  if (!closed) { $('fSum').textContent = '收起筛选'; return; }
+  const sel = id => $(id).value ? $(id).options[$(id).selectedIndex].text.replace(/\s*[·(（].*$/, '') : '';
+  const q = ($('fSearch').value || '').trim();
+  const parts = [lastCount + ' 条'];
+  if (curTab !== '全部') parts.push(curTab);
+  [sel('fTracker'), sel('fPlat'), sel('fComp')].forEach(t => t && parts.push(t));
+  if (q) parts.push('“' + q + '”');
+  if (videoOnly) parts.push('只看视频');
+  PRESETS.forEach(p => presetOn[p.k] && parts.push(p.label));
+  if ($('fSort').value !== 'date') parts.push(sel('fSort'));
+  $('fSum').textContent = '筛选 · ' + parts.join(' · ');
+}
+function setFilters(closed, keep) {
+  $('hdr').classList.toggle('fc', closed);
+  if (keep) { try { localStorage.setItem('filters_closed', closed ? '1' : '0'); } catch (e) {} }
+  renderSum();
+}
+$('fToggle').onclick = () => setFilters(!$('hdr').classList.contains('fc'), true);
+(() => {
+  let v = null; try { v = localStorage.getItem('filters_closed'); } catch (e) {}
+  setFilters(v === null ? isPhone() : v === '1', false);
+})();
 
 
 function applyStatusCache() {
