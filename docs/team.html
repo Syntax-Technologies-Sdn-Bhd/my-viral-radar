@@ -283,6 +283,7 @@
     font-family: 'Inter', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; display: none; }
   #gatePw { bottom: 46px; }
   #gateOut:hover, #gatePw:hover { color: #e8ecf3; border-color: #2c3546; }
+  #gateOut.docked, #gatePw.docked { position: static; padding: 7px 12px; }
 </style>
 <div id="gate"><div class="gwait">载入中…</div></div>
 <button id="gateOut" type="button" title="退出登录"></button>
@@ -420,8 +421,11 @@
     window.SNAP = rows[0].payload;
     const out = document.getElementById('gateOut');
     out.textContent = '退出 ' + (sess.name || sess.email || ''); out.title = '退出登录 ' + (sess.email || '');
-    out.style.display = 'block';
-    const pw = document.getElementById('gatePw'); pw.style.display = 'block';
+    const pw = document.getElementById('gatePw');
+    // Put the account buttons in the page header so they never cover the cards.
+    const slot = document.getElementById('acctSlot') || document.querySelector('header .hrow');
+    if (slot) { [pw, out].forEach(b => { b.classList.add('docked'); slot.appendChild(b); }); }
+    out.style.display = pw.style.display = slot ? 'inline-block' : 'block';
     pw.onclick = () => showSetPassword(sess.access_token, false, true);
     out.onclick = async () => {
       try { await fetch(SUPA + '/auth/v1/logout', { method: 'POST', headers: authH() }); } catch (e) {}
