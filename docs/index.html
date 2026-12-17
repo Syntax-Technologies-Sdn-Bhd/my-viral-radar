@@ -235,8 +235,11 @@
   .pl.fb .dot { background: #4e8cff; }
   .pl.xhs .dot { background: #ff4d6d; }
   .pl.ig .dot { background: linear-gradient(135deg, #f9b233, #e1306c 55%, #8a3ab9); }
-  .btn.sync { border-color: rgba(63,214,143,.45); color: var(--green); }
-  .btn.sync:hover { background: rgba(63,214,143,.08); }
+  .btn.sync { background: #2f7cf6; border-color: #2f7cf6; color: #fff; font-weight: 600; }
+  .btn.sync:hover { background: #1f6ae6; border-color: #1f6ae6; }
+  #fSync { padding: 10px 22px; font-size: 15px; border-radius: 11px; box-shadow: 0 4px 14px rgba(47,124,246,.35); }
+  #fSync .ic { width: 16px; height: 16px; }
+  .hbreak { flex-basis: 100%; height: 0; }
   .btn.sync.busy { opacity: .75; cursor: progress; }
   #syncBox { display: none; max-width: 1440px; margin: 12px auto 0; background: var(--card);
     border: 1px solid rgba(63,214,143,.35); border-radius: 12px; padding: 12px 14px;
@@ -321,9 +324,10 @@
       <option value="comments">按 Comments</option>
       <option value="likes">按 Likes</option>
     </select>
+    <span class="hbreak"></span>
+    <button class="btn sync" id="fSync" title="马上抓最新资料,不用等每周排程"><svg class="ic"><use href="#i-zap"/></svg><span id="fSyncTxt">Sync Now</span></button>
     <button class="btn" id="fVideo"><svg class="ic"><use href="#i-video"/></svg>只看视频</button>
     <button class="btn" id="fDir"><svg class="ic"><use href="#i-users"/></svg>竞对名录</button>
-    <button class="btn sync" id="fSync" title="马上抓最新资料,不用等每周排程"><svg class="ic"><use href="#i-zap"/></svg><span id="fSyncTxt">Sync Now</span></button>
 
     <a class="btn" href="team.html" target="_top" title="工作台"><svg class="ic"><use href="#i-users"/></svg>工作台</a>
     <span class="acct" id="acctSlot"></span>
